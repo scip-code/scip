@@ -78,7 +78,7 @@
     inherit version;
     src = ./.;
     modRoot = "./bindings/go/scip";
-    vendorHash = "sha256-UV/9kpvmmAzO3z9uAkuwUmsSwZnpyEDPixxKczC9RLk=";
+    vendorHash = "sha256-Xcb8qpj3JVmzSXb1CKVoG84BS+3FVvO2iW7gRf9YX14=";
     env.GOWORK = "off";
     buildTags = [ "asserts" ];
     subPackages = [
@@ -117,7 +117,7 @@
       inherit version;
       src = ./.;
       modRoot = "./reprolang";
-      vendorHash = "sha256-JZ5yww0ovXI5Ak8oLds8By+Cnt8hbd230MfRm0iviAw=";
+      vendorHash = "sha256-jukC7jA+Lz0/eb2ykHf1Ofw9KZXjrr1yGZqTsHY1JGM=";
       proxyVendor = true;
       env.GOWORK = "off";
       buildInputs = [ pkgs.tree-sitter ];

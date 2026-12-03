@@ -41,7 +41,10 @@ func FormatSnapshots(
 	for _, document := range index.Documents {
 		sourceFilePath := filepath.Join(localSourcesRoot, document.RelativePath)
 		snapshot, err := FormatSnapshot(document, commentSyntax, symbolFormatter, sourceFilePath)
-		if err = symbolFormatter.OnError(err); err != nil {
+		if err != nil {
+			err = symbolFormatter.OnError(err)
+		}
+		if err != nil {
 			documentErrors = errors.Join(
 				documentErrors, fmt.Errorf("%s: %w", document.RelativePath, err))
 		}
@@ -53,7 +56,10 @@ func FormatSnapshots(
 	}
 	if len(index.ExternalSymbols) > 0 {
 		formatted, err := formatExternalSymbols(index.ExternalSymbols, symbolFormatter)
-		if err = symbolFormatter.OnError(err); err != nil {
+		if err != nil {
+			err = symbolFormatter.OnError(err)
+		}
+		if err != nil {
 			documentErrors = errors.Join(
 				documentErrors, fmt.Errorf("external_symbols: %w", err))
 		}

@@ -76,10 +76,18 @@ func FormatSnapshot(
 	sourceFilePath string,
 ) (string, error) {
 	b := strings.Builder{}
-	data, err := os.ReadFile(sourceFilePath)
-	if err != nil {
-		return "", err
+
+	var data string
+	if document.Text != "" {
+		data = document.Text
+	} else {
+		contents, err := os.ReadFile(sourceFilePath)
+		if err != nil {
+			return "", err
+		}
+		data = string(contents)
 	}
+
 	symtab := document.SymbolTable()
 	sort.SliceStable(document.Occurrences, func(i, j int) bool {
 		ri, _ := document.Occurrences[i].SourceRange()
@@ -207,7 +215,7 @@ func FormatSnapshot(
 	}
 
 	i := 0
-	for lineNumber, line := range strings.Split(string(data), "\n") {
+	for lineNumber, line := range strings.Split(data, "\n") {
 		for _, er := range enclosingByStartLine[int32(lineNumber)] {
 			b.WriteString(commentSyntax)
 			for indent := int32(0); indent < er.Range.Start.Character; indent++ {

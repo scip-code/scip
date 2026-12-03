@@ -73,6 +73,9 @@ func snapshotMain(flags snapshotFlags) error {
 	if flags.strict {
 		symbolFormatter = scip.VerboseSymbolFormatter
 		symbolFormatter.OnError = func(err error) error {
+			if err == nil {
+				return nil
+			}
 			return fmt.Errorf("use --strict=false to ignore this error: %w", err)
 		}
 	}

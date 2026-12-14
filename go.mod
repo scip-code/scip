@@ -7,7 +7,7 @@ replace github.com/scip-code/scip/bindings/go/scip => ./bindings/go/scip
 require (
 	github.com/hhatto/gocloc v0.7.1
 	github.com/k0kubun/pp/v3 v3.5.4
-	github.com/klauspost/compress v1.20.5
+	github.com/klauspost/compress v1.21.0
 	github.com/montanaflynn/stats v0.15.0
 	github.com/scip-code/scip/bindings/go/scip v0.0.0-00010101000000-000000000000
 	github.com/stretchr/testify v1.12.1

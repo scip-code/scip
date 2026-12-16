@@ -6,7 +6,7 @@ replace github.com/scip-code/scip/bindings/go/scip => ./bindings/go/scip
 
 require (
 	github.com/hhatto/gocloc v0.7.1
-	github.com/k0kubun/pp/v3 v3.5.4
+	github.com/k0kubun/pp/v3 v3.5.5
 	github.com/klauspost/compress v1.21.0
 	github.com/montanaflynn/stats v0.15.0
 	github.com/scip-code/scip/bindings/go/scip v0.0.0-00010101000000-000000000000
@@ -23,7 +23,7 @@ require (
 	github.com/go-enry/go-oniguruma v1.2.1 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/hexops/gotextdiff v1.0.3 // indirect
-	github.com/mattn/go-colorable v0.1.15 // indirect
+	github.com/mattn/go-colorable v0.1.16 // indirect
 	github.com/mattn/go-isatty v0.0.20 // indirect
 	github.com/ncruces/go-strftime v0.1.9 // indirect
 	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect

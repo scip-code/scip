@@ -369,9 +369,7 @@ impl SymbolParser {
                 Ok(descriptor)
             }
             _ => {
-                let name = self.accept_identifier(
-                    format!("descriptor name: {:?} / {}", self, self.sym.len()).as_str(),
-                )?;
+                let name = self.accept_identifier("descriptor name")?;
 
                 let suffix = self.current()?;
                 self.index += 1;

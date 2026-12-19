@@ -86,7 +86,7 @@ func RunTests(
 
 			attributes := attributesForOccurrencesAtLine(
 				lineNumber,
-				renderLine(lines[lineNumber]),
+				encodedLineLength(renderLine(lines[lineNumber]), document.PositionEncoding),
 				document.Occurrences,
 				syntheticDefinitions,
 			)
@@ -265,10 +265,10 @@ func filterAttributesForTestCase(testCase symbolAttributeTestCase, attributes []
 // attributeForRange builds a symbolAttribute for the given occurrence range,
 // computing the marker length (and end position for multiline ranges) the same
 // way the snapshot formatter does.
-func attributeForRange(pos scip.Range, renderedLine string, kind symbolAttributeKind, data string) symbolAttribute {
+func attributeForRange(pos scip.Range, lineLength int32, kind symbolAttributeKind, data string) symbolAttribute {
 	attr := symbolAttribute{
 		start:          int(pos.Start.Character),
-		length:         int(markerLength(pos, renderedLine)),
+		length:         int(markerLength(pos, lineLength)),
 		kind:           kind,
 		data:           data,
 		additionalData: []string{},
@@ -283,7 +283,7 @@ func attributeForRange(pos scip.Range, renderedLine string, kind symbolAttribute
 
 func attributesForOccurrencesAtLine(
 	lineNumber int,
-	renderedLine string,
+	lineLength int32,
 	occurrences []*scip.Occurrence,
 	syntheticDefinitions map[string][]*scip.SymbolInformation,
 ) []symbolAttribute {
@@ -304,10 +304,10 @@ func attributesForOccurrencesAtLine(
 		} else if scip.SymbolRole_ForwardDefinition.Matches(occ) {
 			kind = forwardDefinitionAttrKind
 		}
-		result = append(result, attributeForRange(pos, renderedLine, kind, occ.Symbol))
+		result = append(result, attributeForRange(pos, lineLength, kind, occ.Symbol))
 
 		for _, diagnostic := range occ.Diagnostics {
-			diag := attributeForRange(pos, renderedLine, diagnosticAttrKind, diagnostic.Severity.String())
+			diag := attributeForRange(pos, lineLength, diagnosticAttrKind, diagnostic.Severity.String())
 			diag.additionalData = []string{diagnostic.Message}
 			result = append(result, diag)
 		}
@@ -316,7 +316,7 @@ func attributesForOccurrencesAtLine(
 		// mirroring the `scip snapshot` output.
 		if isDefinition {
 			for _, synthetic := range syntheticDefinitions[occ.Symbol] {
-				result = append(result, attributeForRange(pos, renderedLine, syntheticDefinitionAttrKind, synthetic.Symbol))
+				result = append(result, attributeForRange(pos, lineLength, syntheticDefinitionAttrKind, synthetic.Symbol))
 			}
 		}
 	}

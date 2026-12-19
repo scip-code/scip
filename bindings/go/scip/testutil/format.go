@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/scip-code/scip/bindings/go/scip"
 )
@@ -116,7 +118,7 @@ func FormatSnapshot(
 	// formatOccurrence renders a single occurrence and its associated metadata.
 	// When synthetic is non-nil, the occurrence is rendered as a
 	// `synthetic_definition` for synthetic.Symbol, reusing occ's source range.
-	formatOccurrence := func(occ *scip.Occurrence, synthetic *scip.SymbolInformation, renderedLine string) {
+	formatOccurrence := func(occ *scip.Occurrence, synthetic *scip.SymbolInformation, lineLength int32) {
 		pos, _ := occ.SourceRange()
 		isDefinition := scip.SymbolRole_Definition.Matches(occ)
 
@@ -133,7 +135,7 @@ func FormatSnapshot(
 		// Multiline occurrences are anchored to their start line and the
 		// markers extend to the end of that line. The end position is reported
 		// via the `<lineDelta>:<endCharacter>` suffix below.
-		markerCount := markerLength(pos, renderedLine)
+		markerCount := markerLength(pos, lineLength)
 		for c := int32(0); c < markerCount; c++ {
 			b.WriteByte(marker)
 		}
@@ -227,6 +229,7 @@ func FormatSnapshot(
 		}
 
 		renderedLine := renderLine(line)
+		lineLength := encodedLineLength(renderedLine, document.PositionEncoding)
 		b.WriteString(strings.Repeat(" ", len(commentSyntax)))
 		b.WriteString(renderedLine)
 		b.WriteString("\n")
@@ -236,10 +239,10 @@ func FormatSnapshot(
 			if pos.Start.Line != int32(lineNumber) {
 				break
 			}
-			formatOccurrence(occ, nil, renderedLine)
+			formatOccurrence(occ, nil, lineLength)
 			if scip.SymbolRole_Definition.Matches(occ) {
 				for _, synthetic := range syntheticDefinitions[occ.Symbol] {
-					formatOccurrence(occ, synthetic, renderedLine)
+					formatOccurrence(occ, synthetic, lineLength)
 				}
 			}
 			i++
@@ -419,14 +422,31 @@ func renderLine(line string) string {
 	return strings.ReplaceAll(strings.TrimSuffix(line, "\r"), "\t", " ")
 }
 
+// encodedLineLength measures the line in the same units as the occurrence columns.
+func encodedLineLength(line string, encoding scip.PositionEncoding) int32 {
+	switch encoding {
+	case scip.PositionEncoding_UTF16CodeUnitOffsetFromLineStart:
+		var length int32
+		for _, r := range line {
+			length += int32(utf16.RuneLen(r))
+		}
+		return length
+	case scip.PositionEncoding_UTF32CodeUnitOffsetFromLineStart:
+		return int32(utf8.RuneCountInString(line))
+	default:
+		// Preserve byte offsets for documents without an explicit encoding.
+		return int32(len(line))
+	}
+}
+
 // markerLength returns the number of caret/underscore markers used to underline
 // an occurrence. Single-line occurrences are underlined exactly; multiline
 // occurrences are underlined from their start column to the end of the rendered
 // start line. SCIP allows empty ranges, so at least one marker is always drawn.
-func markerLength(pos scip.Range, renderedStartLine string) int32 {
+func markerLength(pos scip.Range, lineLength int32) int32 {
 	length := pos.End.Character - pos.Start.Character
 	if !pos.IsSingleLine() {
-		length = int32(len(renderedStartLine)) - pos.Start.Character
+		length = lineLength - pos.Start.Character
 	}
 	if length < 1 {
 		length = 1

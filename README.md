@@ -37,6 +37,7 @@ Several indexers currently emit SCIP data:
 - [scip-java](https://github.com/sourcegraph/scip-java): Java, Scala, Kotlin
 - [scip-typescript](https://github.com/sourcegraph/scip-typescript): TypeScript, JavaScript
 - [rust-analyzer](https://github.com/rust-lang/rust-analyzer): Rust
+- [Rust Intelligence](https://github.com/alex09x/rust-intelligence): Rust
 - [scip-clang](https://github.com/sourcegraph/scip-clang): C++, C
 - [scip-ruby](https://github.com/sourcegraph/scip-ruby): Ruby
 - [scip-python](https://github.com/sourcegraph/scip-python): Python

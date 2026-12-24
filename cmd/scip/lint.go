@@ -46,6 +46,8 @@ func lintMainPure(scipIndex *scip.Index) errorSet {
 	for _, extSym := range scipIndex.ExternalSymbols {
 		if extSym.Symbol == "" {
 			errs.Add(emptyStringError{what: "symbol", context: "external symbols"})
+		} else if scip.IsLocalSymbol(extSym.Symbol) {
+			errs.Add(localSymbolInExternalSymbolsError{extSym.Symbol})
 		} else if _, ok := symTable.extSyms[extSym.Symbol]; ok {
 			errs.Add(duplicateSymbolInfoWarning{symbol: extSym.Symbol})
 		} else {
@@ -71,6 +73,11 @@ func lintMainPure(scipIndex *scip.Index) errorSet {
 	for path, doc := range docMap {
 		for _, sym := range doc.Symbols {
 			if err := symTable.addFileForSymbol(sym.Symbol, path); err != nil {
+				errs.Add(err)
+			}
+		}
+		for _, occ := range doc.Occurrences {
+			if err := symTable.addLocalDefinition(occ, path); err != nil {
 				errs.Add(err)
 			}
 		}
@@ -122,14 +129,14 @@ type fileOccurrenceMap = map[string]occurrenceMap
 type symbolTable struct {
 	extSyms      map[string]fileOccurrenceMap
 	localSymsMap map[string]fileOccurrenceMap
-	relsMap      set[pair[string]]
+	relsMap      set[relationshipKey]
 }
 
 func newSymbolTable() symbolTable {
 	return symbolTable{
 		map[string]fileOccurrenceMap{},
 		map[string]fileOccurrenceMap{},
-		newSet[pair[string]](),
+		newSet[relationshipKey](),
 	}
 }
 
@@ -152,8 +159,20 @@ func (st *symbolTable) addFileForSymbol(sym string, path string) error {
 	return nil
 }
 
+// A local definition can bind references before it in the document even
+// when the indexer omits SymbolInformation for that symbol.
+func (st *symbolTable) addLocalDefinition(occ *scip.Occurrence, path string) error {
+	if !scip.SymbolRole_Definition.Matches(occ) || !scip.IsLocalSymbol(occ.Symbol) {
+		return nil
+	}
+	if _, known := st.localSymsMap[occ.Symbol][path]; known {
+		return nil
+	}
+	return st.addFileForSymbol(occ.Symbol, path)
+}
+
 func (st *symbolTable) addRelationshipForExternalSymbol(sym string, rel *scip.Relationship) error {
-	if sym == "" { // Errors for this are emitted earlier
+	if sym == "" || scip.IsLocalSymbol(sym) { // Errors for this are emitted earlier
 		return nil
 	}
 	if rel.Symbol == "" {
@@ -165,11 +184,11 @@ func (st *symbolTable) addRelationshipForExternalSymbol(sym string, rel *scip.Re
 	if _, ok := st.extSyms[rel.Symbol]; !ok {
 		return missingSymbolInRelationshipError{sym, "external symbols", rel.Symbol, "external symbols"}
 	}
-	relPair := pair[string]{sym, rel.Symbol}
-	if st.relsMap.Contains(relPair) {
-		return multipleRelationshipWarning{sym, rel.Symbol}
+	key := relationshipKey{source: sym, target: rel.Symbol}
+	if st.relsMap.Contains(key) {
+		return multipleRelationshipWarning{sym, rel.Symbol, key.document}
 	}
-	st.relsMap.Add(relPair)
+	st.relsMap.Add(key)
 	return nil
 }
 
@@ -183,7 +202,13 @@ func (st *symbolTable) addRelationship(sym string, path string, rel *scip.Relati
 	if !rel.IsDefinition && !rel.IsReference && !rel.IsImplementation && !rel.IsTypeDefinition {
 		return missingRelationshipFlagError{sym, fmt.Sprintf("symbols for file %s", path)}
 	}
-	if _, ok := st.extSyms[rel.Symbol]; !ok {
+	if scip.IsLocalSymbol(rel.Symbol) {
+		if _, ok := st.localSymsMap[rel.Symbol][path]; !ok {
+			return missingSymbolInRelationshipError{
+				sym, fmt.Sprintf("symbols for file %s", path), rel.Symbol, "the same document",
+			}
+		}
+	} else if _, ok := st.extSyms[rel.Symbol]; !ok {
 		if _, ok := st.localSymsMap[rel.Symbol]; !ok {
 			return missingSymbolInRelationshipError{
 				sym, fmt.Sprintf("symbols for file %s", path),
@@ -191,11 +216,15 @@ func (st *symbolTable) addRelationship(sym string, path string, rel *scip.Relati
 			}
 		}
 	}
-	relPair := pair[string]{sym, rel.Symbol}
-	if st.relsMap.Contains(relPair) {
-		return multipleRelationshipWarning{sym, rel.Symbol}
+	key := relationshipKey{source: sym, target: rel.Symbol}
+	// Local identifiers can be reused independently in every document.
+	if scip.IsLocalSymbol(sym) || scip.IsLocalSymbol(rel.Symbol) {
+		key.document = path
 	}
-	st.relsMap.Add(relPair)
+	if st.relsMap.Contains(key) {
+		return multipleRelationshipWarning{sym, rel.Symbol, key.document}
+	}
+	st.relsMap.Add(key)
 	return nil
 }
 
@@ -223,6 +252,9 @@ func (st *symbolTable) addOccurrence(path string, occ *scip.Occurrence) error {
 				fileOccs[occKey] = occ
 			}
 		} else {
+			if scip.IsLocalSymbol(occ.Symbol) {
+				return missingSymbolForOccurrenceError{occ.Symbol, path, occRange}
+			}
 			// We're seeing an occurrence for a symbol in a file
 			// other than the one it was defined in.
 			occMap[path] = occurrenceMap{occKey: occ}
@@ -312,6 +344,14 @@ func (e duplicateDocumentWarning) Error() string {
 	return fmt.Sprintf("warning: found multiple documents with path '%s' in index", e.path)
 }
 
+type localSymbolInExternalSymbolsError struct {
+	symbol string
+}
+
+func (e localSymbolInExternalSymbolsError) Error() string {
+	return fmt.Sprintf("error: local symbol '%s' cannot be external", e.symbol)
+}
+
 type bothLocalAndExternalSymbolError struct {
 	symbol string
 	path   string
@@ -349,9 +389,14 @@ func (e missingSymbolInRelationshipError) Error() string {
 type multipleRelationshipWarning struct {
 	symbol        string
 	relatedSymbol string
+	path          string
 }
 
 func (e multipleRelationshipWarning) Error() string {
+	if e.path != "" {
+		return fmt.Sprintf("warning: found multiple relationships from '%s' to '%s' in '%s'",
+			e.symbol, e.relatedSymbol, e.path)
+	}
 	return fmt.Sprintf("warning: found multiple relationships from"+
 		" '%s' to '%s', which could optimized into a single relationship", e.symbol, e.relatedSymbol)
 }
@@ -373,6 +418,10 @@ type missingSymbolForOccurrenceError struct {
 }
 
 func (e missingSymbolForOccurrenceError) Error() string {
+	if scip.IsLocalSymbol(e.symbol) {
+		return fmt.Sprintf("error: local symbol '%s' at %s @ %s has no matching definition or SymbolInformation in that document",
+			e.symbol, e.path, scipRangeToString(e.occ))
+	}
 	return fmt.Sprintf("error: found occurrence at %s @ %s"+
 		" for symbol %s, but there is no matching SymbolInformation"+
 		" in external symbols or any document", e.path, scipRangeToString(e.occ), e.symbol)
@@ -488,7 +537,7 @@ func setToString[T comparable](s set[T], toString func(T) string) string {
 	return out.String()
 }
 
-type pair[T any] struct {
-	first  T
-	second T
+type relationshipKey struct {
+	source, target string
+	document       string // Empty unless the source or target is local.
 }

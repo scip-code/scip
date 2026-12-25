@@ -4,6 +4,10 @@ use crate::types::{descriptor, Descriptor};
 use crate::types::{Package, Symbol};
 use protobuf::{MessageField, SpecialFields};
 
+/// Zero-copy symbol types that borrow from the symbol string, with a faster
+/// parser than [`parse_symbol`].
+pub mod borrowed;
+
 #[non_exhaustive]
 #[derive(Debug, PartialEq)]
 pub enum SymbolError {

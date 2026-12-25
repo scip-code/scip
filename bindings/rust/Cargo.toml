@@ -19,6 +19,7 @@ rust-version = "1.81.0"
 [dependencies]
 # Must match the protoc-gen-rust version used for code generation (see flake.nix)
 protobuf = "=3.7.2"
+nom = "8.0.0"
 
 [dev-dependencies]
 pretty_assertions = "1.4.1"

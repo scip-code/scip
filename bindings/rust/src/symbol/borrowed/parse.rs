@@ -12,9 +12,8 @@ use nom::{
 
 use super::{context_error::CtxError, Descriptor, GlobalSymbol, Package, Scheme, Symbol};
 
-/// Parses a symbol. With `LENIENT`, the parser also accepts what
-/// [`parse_symbol`](crate::symbol::parse_symbol) accepts beyond the SCIP
-/// grammar: schemes starting with "local", non-ASCII letters in unescaped
+/// Parses a symbol. With `LENIENT`, the parser also accepts symbols beyond the
+/// SCIP grammar: schemes starting with "local", non-ASCII letters in unescaped
 /// names, non-ASCII letters and numbers in local IDs, and escaped method
 /// disambiguators.
 pub(super) fn parse_symbol<const LENIENT: bool>(input: &str) -> Result<Symbol<'_>, String> {
@@ -231,8 +230,7 @@ mod tests {
             "s . . . ``."
         );
         assert!(Symbol::parse_strict("local x . . . a.").is_err());
-        // Accepted by `crate::symbol::parse_symbol`, but not by the SCIP
-        // grammar.
+        // Accepted by the lenient parser, but not by the SCIP grammar.
         for (lenient, formatted) in [
             ("localx . . . a.", "localx . . . a."),
             ("s . . . 日本#", "s . . . `日本`#"),
@@ -255,83 +253,11 @@ mod tests {
         );
     }
 
-    type Normalized = (String, String, String, String, Vec<(char, String, String)>);
-
-    fn normalize(symbol: &Symbol) -> Normalized {
-        match symbol {
-            Symbol::Local { local_id } => (
-                "local".into(),
-                "".into(),
-                "".into(),
-                "".into(),
-                vec![('L', local_id.to_string(), "".into())],
-            ),
-            Symbol::Global(global) => (
-                global.scheme.as_str().into(),
-                global.package.manager().unwrap_or("").into(),
-                global.package.package_name().unwrap_or("").into(),
-                global.package.version().unwrap_or("").into(),
-                global
-                    .descriptors
-                    .iter()
-                    .map(|descriptor| match descriptor {
-                        Descriptor::Namespace(n) => ('/', n.to_string(), "".into()),
-                        Descriptor::Type(n) => ('#', n.to_string(), "".into()),
-                        Descriptor::Term(n) => ('.', n.to_string(), "".into()),
-                        Descriptor::Meta(n) => (':', n.to_string(), "".into()),
-                        Descriptor::Macro(n) => ('!', n.to_string(), "".into()),
-                        Descriptor::Method {
-                            name,
-                            disambiguator,
-                        } => (
-                            'm',
-                            name.to_string(),
-                            disambiguator.as_deref().unwrap_or("").into(),
-                        ),
-                        Descriptor::TypeParameter(n) => ('[', n.to_string(), "".into()),
-                        Descriptor::Parameter(n) => ('(', n.to_string(), "".into()),
-                    })
-                    .collect(),
-            ),
-        }
-    }
-
-    fn normalize_reference(symbol: &crate::types::Symbol) -> Normalized {
-        use crate::types::descriptor::Suffix;
-        let package = symbol.package.clone().unwrap_or_default();
-        let descriptors = symbol
-            .descriptors
-            .iter()
-            .map(|d| {
-                let suffix = match d.suffix.enum_value().unwrap() {
-                    Suffix::Package | Suffix::Namespace => '/',
-                    Suffix::Type => '#',
-                    Suffix::Term => '.',
-                    Suffix::Meta => ':',
-                    Suffix::Macro => '!',
-                    Suffix::Method => 'm',
-                    Suffix::TypeParameter => '[',
-                    Suffix::Parameter => '(',
-                    Suffix::Local => 'L',
-                    Suffix::UnspecifiedSuffix => unreachable!(),
-                };
-                (suffix, d.name.clone(), d.disambiguator.clone())
-            })
-            .collect();
-        (
-            symbol.scheme.clone(),
-            package.manager,
-            package.name,
-            package.version,
-            descriptors,
-        )
-    }
-
     // Builds random symbols out of fragments that exercise every syntax rule,
-    // and checks that `Symbol::parse` agrees with `crate::symbol::parse_symbol`
-    // on each, and that formatting a parsed symbol round-trips.
+    // and checks that every symbol the strict parser accepts parses the same
+    // leniently, and that formatting a parsed symbol round-trips.
     #[test]
-    fn lenient_parsing_matches_reference_parser() {
+    fn strict_is_subset_of_lenient_and_formatting_round_trips() {
         const PREFIXES: &[&str] = &[
             "",
             "local ",
@@ -354,25 +280,28 @@ mod tests {
             state ^= state << 17;
             (state % n as u64) as usize
         };
-        let mut accepted = 0;
+        let (mut strict_accepted, mut lenient_only) = (0, 0);
         for _ in 0..200_000 {
             let mut input = PREFIXES[next(PREFIXES.len())].to_string();
             for _ in 0..next(12) {
                 input.push_str(FRAGMENTS[next(FRAGMENTS.len())]);
             }
-            let reference = crate::symbol::parse_symbol(&input)
-                .ok()
-                .map(|s| normalize_reference(&s));
-            let parsed = Symbol::parse(&input).ok();
-            assert_eq!(parsed.as_ref().map(normalize), reference, "{input:?}");
-            if let Some(parsed) = parsed {
-                accepted += 1;
+            let lenient = Symbol::parse(&input).ok();
+            match Symbol::parse_strict(&input) {
+                Ok(strict) => {
+                    strict_accepted += 1;
+                    assert_eq!(Some(&strict), lenient.as_ref(), "{input:?}");
+                }
+                Err(_) if lenient.is_some() => lenient_only += 1,
+                Err(_) => {}
+            }
+            if let Some(parsed) = lenient {
                 let formatted = parsed.to_string();
-                let reparsed = Symbol::parse(&formatted).unwrap();
-                assert_eq!(normalize(&reparsed), normalize(&parsed), "{input:?}");
+                assert_eq!(Symbol::parse(&formatted), Ok(parsed), "{input:?}");
             }
         }
-        // Guards against a generator that only produces invalid symbols.
-        assert!(accepted > 1_000, "only {accepted} symbols parsed");
+        // Guards against a generator that misses either kind of symbol.
+        assert!(strict_accepted > 100, "{strict_accepted}");
+        assert!(lenient_only > 100, "{lenient_only}");
     }
 }

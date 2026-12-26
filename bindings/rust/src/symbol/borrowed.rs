@@ -11,8 +11,9 @@ pub enum Symbol<'a> {
 }
 
 impl Symbol<'_> {
-    /// Parses a symbol, accepting exactly the symbols that
-    /// [`parse_symbol`](super::parse_symbol) accepts.
+    /// Parses a symbol. Beyond the SCIP grammar, this also accepts non-ASCII
+    /// letters in unescaped names and local IDs, schemes starting with
+    /// "local", and escaped method disambiguators.
     pub fn parse(raw: &str) -> Result<Symbol<'_>, String> {
         parse::parse_symbol::<true>(raw)
     }

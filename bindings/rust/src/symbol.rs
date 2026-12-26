@@ -4,6 +4,11 @@ use crate::types::{descriptor, Descriptor};
 use crate::types::{Package, Symbol};
 use protobuf::{MessageField, SpecialFields};
 
+/// Zero-copy symbol types that borrow from the symbol string.
+/// [`parse_symbol`] parses into these and then copies the result into a
+/// protobuf [`Symbol`].
+pub mod borrowed;
+
 #[non_exhaustive]
 #[derive(Debug, PartialEq)]
 pub enum SymbolError {
@@ -13,6 +18,8 @@ pub enum SymbolError {
     MissingCharacter(String),
     EndOfSymbol(String),
     InvalidLocalSymbol(String),
+    /// A global symbol that doesn't parse, with a description of the error.
+    InvalidSymbol(String),
 }
 
 /// Returns true if the symbol is obviously not a local symbol.
@@ -169,45 +176,60 @@ impl Symbol {
 }
 
 pub fn parse_symbol(symbol: &str) -> Result<Symbol, SymbolError> {
-    fn dot(s: String) -> String {
-        if s.as_str() == "." {
-            "".to_string()
-        } else {
-            s
-        }
-    }
-
     match try_parse_local_symbol(symbol) {
         Ok(Some(s)) => return Ok(internal_local_symbol(s)),
         Err(err) => return Err(err),
         Ok(None) => {},
     }
 
-    let mut parser = SymbolParser::new(symbol);
-
-    let scheme = parser.accept_space_escaped_identifier("scheme")?;
-
-    let package = crate::types::Package {
-        manager: dot(parser.accept_space_escaped_identifier("package.manager")?),
-        name: dot(parser.accept_space_escaped_identifier("package.name")?),
-        version: dot(parser.accept_space_escaped_identifier("package.version")?),
-        special_fields: SpecialFields::default(),
+    let borrowed::Symbol::Global(global) =
+        borrowed::Symbol::parse(symbol).map_err(SymbolError::InvalidSymbol)?
+    else {
+        unreachable!("symbols starting with \"local \" are handled above");
     };
 
-    // If all the package fields are empty, we can just say that package is None
-    let package = match (
-        package.manager.as_str(),
-        package.name.as_str(),
-        package.version.as_str(),
-    ) {
-        ("", "", "") => protobuf::MessageField::none(),
-        _ => protobuf::MessageField::some(package),
+    let package = &global.package;
+    let package = match (package.manager(), package.package_name(), package.version()) {
+        (None | Some(""), None | Some(""), None | Some("")) => MessageField::none(),
+        (manager, name, version) => MessageField::some(Package {
+            manager: manager.unwrap_or_default().to_string(),
+            name: name.unwrap_or_default().to_string(),
+            version: version.unwrap_or_default().to_string(),
+            special_fields: SpecialFields::default(),
+        }),
     };
+
+    let descriptors = global
+        .descriptors
+        .into_iter()
+        .map(|descriptor| {
+            use borrowed::Descriptor as D;
+            use descriptor::Suffix;
+            let (name, suffix, disambiguator) = match descriptor {
+                D::Namespace(name) => (name, Suffix::Package, None),
+                D::Type(name) => (name, Suffix::Type, None),
+                D::Term(name) => (name, Suffix::Term, None),
+                D::Meta(name) => (name, Suffix::Meta, None),
+                D::Macro(name) => (name, Suffix::Macro, None),
+                D::Method {
+                    name,
+                    disambiguator,
+                } => (name, Suffix::Method, disambiguator),
+                D::TypeParameter(name) => (name, Suffix::TypeParameter, None),
+                D::Parameter(name) => (name, Suffix::Parameter, None),
+            };
+            new_descriptor_with_disambiguator(
+                name.into_owned(),
+                suffix,
+                disambiguator.map(|d| d.into_owned()).unwrap_or_default(),
+            )
+        })
+        .collect();
 
     Ok(Symbol {
-        scheme,
+        scheme: global.scheme.as_str().to_string(),
         package,
-        descriptors: parser.accept_descriptors()?,
+        descriptors,
         special_fields: SpecialFields::default(),
     })
 }
@@ -231,175 +253,6 @@ fn new_descriptor_with_disambiguator(
         disambiguator,
         suffix: suffix.into(),
         special_fields: SpecialFields::default(),
-    }
-}
-
-#[derive(Debug)]
-struct SymbolParser {
-    sym: Vec<char>,
-    index: usize,
-}
-
-impl SymbolParser {
-    fn new(sym: &str) -> Self {
-        Self {
-            sym: sym.chars().collect(),
-            index: 0,
-        }
-    }
-
-    fn current(&self) -> Result<char, SymbolError> {
-        self.sym
-            .get(self.index)
-            .cloned()
-            .ok_or(SymbolError::InvalidIndex)
-    }
-
-    fn peek_next(&self) -> Option<char> {
-        self.sym.get(self.index + 1).cloned()
-    }
-
-    fn accept_space_escaped_identifier(&mut self, what: &str) -> Result<String, SymbolError> {
-        self.accept_escaped_identifier(what, ' ')
-    }
-
-    fn accept_backtick_escpaed_identifier(&mut self, what: &str) -> Result<String, SymbolError> {
-        self.accept_escaped_identifier(what, '`')
-    }
-
-    fn accept_escaped_identifier(
-        &mut self,
-        what: &str,
-        escape_char: char,
-    ) -> Result<String, SymbolError> {
-        let mut chars = vec![];
-        let len = self.sym.len();
-        while self.index < len {
-            let ch = self.current()?;
-            if ch == escape_char {
-                self.index += 1;
-                if self.current()? == escape_char {
-                    chars.push(ch)
-                } else {
-                    return Ok(chars.into_iter().collect());
-                }
-            } else {
-                chars.push(ch)
-            }
-
-            self.index += 1;
-        }
-
-        Err(SymbolError::EndOfSymbol(format!("Parsing {}", what)))
-    }
-
-    fn accept_identifier(&mut self, what: &str) -> Result<String, SymbolError> {
-        match self.current()? {
-            '`' => {
-                self.index += 1;
-                Ok(self.accept_escaped_identifier(what, '`')?)
-            }
-            _ => {
-                let start = self.index;
-                while let Ok(c) = self.current() {
-                    if !(c.is_alphabetic()
-                        || c.is_digit(10)
-                        || c == '-'
-                        || c == '+'
-                        || c == '$'
-                        || c == '_')
-                    {
-                        break;
-                    }
-                    self.index += 1;
-                }
-
-                if start == self.index {
-                    Err(SymbolError::InvalidIdentifier(what.to_string()))
-                } else {
-                    Ok(self.sym[start..self.index].iter().collect())
-                }
-            }
-        }
-    }
-
-    fn accept_character(&mut self, c: char, what: &str) -> Result<char, SymbolError> {
-        // if self.peek_next().ok_or(SymbolError::InvalidIndex)? == c {
-        if self.current()? == c {
-            self.index += 1;
-            Ok(c)
-        } else {
-            Err(SymbolError::MissingCharacter(format!(
-                "{}:: Expected: {}, Got: {}",
-                what.to_string(),
-                c,
-                self.current()?
-            )))
-        }
-    }
-
-    fn accept_descriptors(&mut self) -> Result<Vec<Descriptor>, SymbolError> {
-        let mut v = Vec::new();
-        let len = self.sym.len();
-        while self.index < len {
-            v.push(self.accept_one_descriptor()?)
-        }
-
-        Ok(v)
-    }
-
-    fn accept_one_descriptor(&mut self) -> Result<Descriptor, SymbolError> {
-        match self.current()? {
-            '(' => {
-                self.accept_character('(', "Opening Parameter")?;
-                let descriptor = new_descriptor(
-                    self.accept_identifier("parameter name")?,
-                    descriptor::Suffix::Parameter,
-                );
-                self.accept_character(')', "Closing Parameter")?;
-                Ok(descriptor)
-            }
-            '[' => {
-                self.accept_character('[', "Opening Type Parameter")?;
-                let descriptor = new_descriptor(
-                    self.accept_identifier("type parameter name")?,
-                    descriptor::Suffix::TypeParameter,
-                );
-                self.accept_character(']', "Closing Type Parameter")?;
-                Ok(descriptor)
-            }
-            _ => {
-                let name = self.accept_identifier("descriptor name")?;
-
-                let suffix = self.current()?;
-                self.index += 1;
-                match suffix {
-                    '(' => {
-                        // We are not peeking here because we already advanced
-                        // past suffix.
-                        let disambiguator = match self.current()? {
-                            ')' => "".to_string(),
-                            _ => self.accept_identifier("method disambiguator")?,
-                        };
-
-                        self.accept_character(')', "closing method")?;
-                        self.accept_character('.', "closing method")?;
-
-                        Ok(new_descriptor_with_disambiguator(
-                            name,
-                            descriptor::Suffix::Method,
-                            disambiguator,
-                        ))
-                    }
-                    '/' => Ok(new_descriptor(name, descriptor::Suffix::Package)),
-                    '.' => Ok(new_descriptor(name, descriptor::Suffix::Term)),
-                    '#' => Ok(new_descriptor(name, descriptor::Suffix::Type)),
-                    ':' => Ok(new_descriptor(name, descriptor::Suffix::Meta)),
-                    '!' => Ok(new_descriptor(name, descriptor::Suffix::Macro)),
-                    _ => Err(SymbolError::MissingDescriptor),
-                }
-            }
-        }
     }
 }
 

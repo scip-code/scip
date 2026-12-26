@@ -175,7 +175,7 @@
       pname = "scip-bindings-typescript";
       inherit version;
       src = ./bindings/typescript;
-      npmDepsHash = "sha256-ShGv/L+r0dctwRb4eKGY7m/aqI3l3Ky7h/+1RTLbR4Q=";
+      npmDepsHash = "sha256-liJ6R3fpT/UMubFP/DTnsUjHRQOC/sXti0m3Nr91WfY=";
       buildPhase = ''
         runHook preBuild
         npm run build

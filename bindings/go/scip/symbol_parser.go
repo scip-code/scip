@@ -372,8 +372,8 @@ func (z *symbolParserV2) error(e errorCase, expectedByte byte, what parseCtx) er
 }
 
 func (z *symbolParserV2) peekNext() (rune, int32) {
-	if z.byteIndex+1 < len(z.SymbolString) {
-		return findRuneAtIndex(z.SymbolString, z.byteIndex+int(z.bytesToNextRune))
+	if next := z.byteIndex + int(z.bytesToNextRune); next < len(z.SymbolString) {
+		return findRuneAtIndex(z.SymbolString, next)
 	}
 	return 0, 0
 }

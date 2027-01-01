@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/scip-code/scip/bindings/go/scip"
@@ -182,4 +183,38 @@ func TestRunTestsSyntheticAndMultiline(t *testing.T) {
 	require.Error(t, RunTests(dir, nil, false, index, "//", &failOut))
 	require.Contains(t, failOut.String(), "reference local bar 2:2") // expected
 	require.Contains(t, failOut.String(), "reference local bar 2:1") // actual
+}
+
+func TestMultilineMarkerPositionEncoding(t *testing.T) {
+	for _, tc := range []struct {
+		encoding scip.PositionEncoding
+		markers  string
+	}{
+		{scip.PositionEncoding_UTF8CodeUnitOffsetFromLineStart, "^^^^^^"},
+		{scip.PositionEncoding_UTF16CodeUnitOffsetFromLineStart, "^^^"},
+		{scip.PositionEncoding_UTF32CodeUnitOffsetFromLineStart, "^^"},
+	} {
+		t.Run(tc.encoding.String(), func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "test.txt")
+			assertion := tc.markers + " reference local name 2:1"
+			// The two letters occupy six UTF-8, three UTF-16 or two UTF-32 code units.
+			source := "   é𐐀\n// " + assertion + "\nx\n"
+			require.NoError(t, os.WriteFile(path, []byte(source), 0644))
+			doc := &scip.Document{
+				RelativePath:     "test.txt",
+				PositionEncoding: tc.encoding,
+				Occurrences: []*scip.Occurrence{{
+					Symbol:     "local name",
+					TypedRange: rangeAt(0, 3, 2, 1).AsTypedRange(),
+				}},
+			}
+			snapshot, err := FormatSnapshot(doc, "//", scip.DescriptorOnlyFormatter, path)
+			require.NoError(t, err)
+			assert.Contains(t, snapshot, "//   "+assertion)
+			var out bytes.Buffer
+			err = RunTests(dir, nil, false, &scip.Index{Documents: []*scip.Document{doc}}, "//", &out)
+			require.NoError(t, err, out.String())
+		})
+	}
 }

@@ -210,6 +210,24 @@ func TestErrors(t *testing.T) {
 	}
 }
 
+func TestLintCrossDocumentRelationships(t *testing.T) {
+	const a = ". . . . A#"
+	const b = ". . . . B#"
+	index := &scip.Index{Documents: []*scip.Document{
+		{RelativePath: "a.ts", Symbols: []*scip.SymbolInformation{
+			{Symbol: a, Relationships: []*scip.Relationship{{Symbol: b, IsReference: true}}},
+		}},
+		{RelativePath: "b.ts", Symbols: []*scip.SymbolInformation{
+			{Symbol: b, Relationships: []*scip.Relationship{{Symbol: a, IsReference: true}}},
+		}},
+	}}
+
+	// Whichever document is visited first, its target is in the other document.
+	if errs := lintMainPure(index).data; len(errs) != 0 {
+		t.Fatalf("valid cross-document relationships produced diagnostics: %v", errs)
+	}
+}
+
 func errorMessages(e errorSet) set[string] {
 	out := newSet[string]()
 	for _, e := range e.data {

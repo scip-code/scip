@@ -74,9 +74,12 @@ func lintMainPure(scipIndex *scip.Index) errorSet {
 				errs.Add(err)
 			}
 		}
+	}
+
+	// Resolve relationships only after symbols from every document are registered.
+	for path, doc := range docMap {
 		for _, sym := range doc.Symbols {
 			for _, rel := range sym.Relationships {
-				// This has to run in a second pass so that all symbols are first populated.
 				if err := symTable.addRelationship(sym.Symbol, path, rel); err != nil {
 					errs.Add(err)
 				}

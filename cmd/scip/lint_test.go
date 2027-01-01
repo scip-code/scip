@@ -167,8 +167,8 @@ func TestErrors(t *testing.T) {
 			"multipleRelationship",
 			makeIndex([]string{"b", "a~b#r", "a~b#d"}, stringMap{"f": {"x~a#r", "x~a#d"}}, nil),
 			[]error{
-				multipleRelationshipWarning{"a", "b"},
-				multipleRelationshipWarning{"x", "a"},
+				multipleRelationshipWarning{"a", "b", ""},
+				multipleRelationshipWarning{"x", "a", ""},
 			},
 		},
 		{
@@ -216,4 +216,96 @@ func errorMessages(e errorSet) set[string] {
 		out.Add(e.Error())
 	}
 	return out
+}
+
+func TestLintLocalRelationships(t *testing.T) {
+	const base, global = "test . pkg v Base#", "test . pkg v C#"
+	document := func(path string) *scip.Document {
+		related := func(target string) *scip.Relationship {
+			return &scip.Relationship{Symbol: target, IsReference: true}
+		}
+		return &scip.Document{
+			RelativePath: path,
+			Symbols: []*scip.SymbolInformation{
+				{Symbol: "local 1", Relationships: []*scip.Relationship{related(base), related("local 2")}},
+				{Symbol: "local 2"},
+				{Symbol: global, Relationships: []*scip.Relationship{related("local 2")}},
+			},
+			Occurrences: []*scip.Occurrence{
+				{Symbol: "local 1", Range: []int32{0, 0, 1}, SymbolRoles: int32(scip.SymbolRole_Definition)},
+				{Symbol: "local 2", Range: []int32{1, 0, 1}, SymbolRoles: int32(scip.SymbolRole_Definition)},
+				{Symbol: "local 1", Range: []int32{2, 0, 1}},
+			},
+		}
+	}
+	a, b := document("a"), document("b")
+	index := &scip.Index{
+		ExternalSymbols: []*scip.SymbolInformation{{Symbol: base}},
+		Documents:       []*scip.Document{a, b},
+	}
+	if got := lintMainPure(index).data; len(got) != 0 {
+		t.Fatalf("independent local relationships: %v", got)
+	}
+
+	rel := a.Symbols[0].Relationships[0]
+	a.Symbols[0].Relationships = append(a.Symbols[0].Relationships, rel)
+	got := lintMainPure(index).data
+	if len(got) != 1 || got[0] != (multipleRelationshipWarning{"local 1", base, "a"}) || !strings.Contains(got[0].Error(), "in 'a'") {
+		t.Fatalf("expected a duplicate in 'a', got %v", got)
+	}
+	a.Symbols[0].Relationships = a.Symbols[0].Relationships[:2]
+	for _, doc := range index.Documents {
+		doc.Symbols[2].Relationships = append(doc.Symbols[2].Relationships, rel)
+	}
+	if got := lintMainPure(index).data; len(got) != 1 || got[0] != (multipleRelationshipWarning{global, base, ""}) {
+		t.Fatalf("expected a global duplicate across documents, got %v", got)
+	}
+}
+
+func TestLintLocalScope(t *testing.T) {
+	const target = "local 1"
+	source := &scip.SymbolInformation{
+		Symbol:        "test . pkg v C#",
+		Relationships: []*scip.Relationship{{Symbol: target, IsReference: true}},
+	}
+	b := &scip.Document{
+		RelativePath: "b",
+		Symbols:      []*scip.SymbolInformation{source},
+		Occurrences:  []*scip.Occurrence{{Symbol: target, Range: []int32{0, 0, 1}}},
+	}
+	index := &scip.Index{Documents: []*scip.Document{
+		{RelativePath: "a", Symbols: []*scip.SymbolInformation{{Symbol: target}}},
+		b,
+	}}
+	got := lintMainPure(index).data
+	wantRel := missingSymbolInRelationshipError{source.Symbol, "symbols for file b", target, "the same document"}
+	wantOcc := missingSymbolForOccurrenceError{target, "b", scip.NewRangeUnchecked([]int32{0, 0, 1})}
+	if len(got) != 2 || got[0] != wantRel || got[1] != wantOcc {
+		t.Fatalf("expected missing target and occurrence in b, got %v", got)
+	}
+	if !strings.Contains(got[1].Error(), "in that document") {
+		t.Fatalf("expected a document-local diagnostic, got %v", got[1])
+	}
+
+	// A later definition binds both uses, even without SymbolInformation.
+	b.Occurrences = append(b.Occurrences, &scip.Occurrence{
+		Symbol: target, Range: []int32{1, 0, 1}, SymbolRoles: int32(scip.SymbolRole_Definition),
+	})
+	if got := lintMainPure(index).data; len(got) != 0 {
+		t.Fatalf("local definition in b: %v", got)
+	}
+}
+
+func TestLintLocalExternalCollision(t *testing.T) {
+	const sym = "local 1"
+	index := &scip.Index{
+		ExternalSymbols: []*scip.SymbolInformation{{Symbol: sym}},
+		Documents: []*scip.Document{{RelativePath: "a", Occurrences: []*scip.Occurrence{
+			{Symbol: sym, Range: []int32{0, 0, 1}, SymbolRoles: int32(scip.SymbolRole_Definition)},
+			{Symbol: sym, Range: []int32{1, 0, 1}, SymbolRoles: int32(scip.SymbolRole_Definition)},
+		}}},
+	}
+	if got := lintMainPure(index).data; len(got) != 1 || got[0] != (localSymbolInExternalSymbolsError{sym}) {
+		t.Fatalf("expected one error for the external declaration, got %v", got)
+	}
 }

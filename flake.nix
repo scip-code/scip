@@ -25,7 +25,7 @@
             inherit version;
 
             src = ./.;
-            vendorHash = "sha256-YLVv+IBHO9hAu8cy8rKq8826m0Om6gwir71CNr1vVFM=";
+            vendorHash = "sha256-4yUzOQkaTiAlmimUqTKFmlSzw7h43HAHfvGK4qXwP/w=";
             proxyVendor = true;
 
             subPackages = [ "cmd/scip" ];
